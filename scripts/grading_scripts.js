@@ -186,3 +186,52 @@ function extractBatch(batch) {
 //   var q = document.querySelectorAll('.question')[idx];
 //   q.querySelector('.quiz_response_text').textContent.trim();
 // =============================================================
+
+// =============================================================
+// SCRIPT 9: GET CURRENT SPEEDGRADER SUBMISSION DOWNLOAD
+// Returns the direct Canvas file download URL for the active student
+// =============================================================
+function getCurrentSubmissionDownload() {
+  var links = Array.prototype.slice.call(document.querySelectorAll('a'));
+  var studentButton = document.querySelector('[data-testid="student-select-trigger"]');
+  var downloadLink = links.find(function (a) {
+    var text = (a.innerText || a.textContent || '').trim();
+    return /download/i.test(text) && /\/files\/\d+\/download/i.test(a.href || '');
+  });
+  var fileLink = links.find(function (a) {
+    var text = (a.innerText || a.textContent || '').trim();
+    return /\.pdf$/i.test(text) && !/comments\.pdf/i.test(a.href || '');
+  });
+  var params = new URLSearchParams(window.location.search);
+
+  return {
+    speedGraderUrl: window.location.href,
+    assignmentId: params.get('assignment_id'),
+    studentId: params.get('student_id'),
+    anonymousId: params.get('anonymous_id'),
+    studentName: studentButton ? studentButton.textContent.trim() : '',
+    fileName: fileLink ? (fileLink.innerText || fileLink.textContent || '').trim() : '',
+    downloadUrl: downloadLink ? downloadLink.href : '',
+    fileId: downloadLink && downloadLink.href.match(/\/files\/(\d+)\/download/i)
+      ? downloadLink.href.match(/\/files\/(\d+)\/download/i)[1]
+      : ''
+  };
+}
+
+// =============================================================
+// SCRIPT 10: GET ALL SUBMISSION FILE DOWNLOADS ON THE PAGE
+// Useful if an assignment allows multiple uploaded files
+// =============================================================
+function getSubmissionDownloads() {
+  var links = Array.prototype.slice.call(document.querySelectorAll('a'));
+  return links
+    .filter(function (a) {
+      return /\/files\/\d+\/download/i.test(a.href || '');
+    })
+    .map(function (a) {
+      return {
+        text: (a.innerText || a.textContent || '').trim(),
+        href: a.href
+      };
+    });
+}

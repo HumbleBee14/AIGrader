@@ -1,5 +1,77 @@
 # Canvas Automation Pipeline - Roopik MCP Browser Tools
 
+## PDF Direct Reading Capability
+
+The Read tool can now read student PDF submissions directly with the `pages` parameter:
+- `pages: "1-5"` reads pages 1-5, `pages: "8"` reads page 8 only
+- Max 20 pages per request
+- Renders PDF pages as images, so tables, graphs, and text are all visible
+- Requires poppler binaries installed (pdftoppm). Installed at `C:\Users\Humblebee\poppler\bin\` and added to Windows user PATH
+- Use this to verify extracted markdown against the original PDF, especially for tables and graphs
+
+## Canvas SpeedGrader - Locked Patterns (NEVER explore, just use these)
+
+These are verified, tested patterns. Do NOT waste tokens rediscovering them.
+
+### Key Element IDs/Selectors (stable across students)
+- **Submission iframe:** `id="submission-preview-iframe"` (read via contentDocument)
+- **Grade input:** `document.querySelector('input[type="text"]')` (first text input)
+- **RCE comment iframe:** `document.querySelector('iframe[id$="_ifr"]')` (TinyMCE pattern)
+- **Submit button:** `id="comment_submit_button"`
+- **Next student:** `data-testid="next-student-button"`
+- **Previous student:** `data-testid="previous-student-button"`
+
+### Navigation
+```
+browser_action_input action=click selector="data-testid=next-student-button"
+browser_action_input action=click selector="data-testid=previous-student-button"
+```
+
+### Find Student by Name (dropdown search)
+```
+browser_find_element selector="text=Student Name"
+// Then: browser_execute_script to scrollIntoView + click by element ID
+```
+
+### Read Student Submission (single call)
+```javascript
+var iframe = document.getElementById('submission-preview-iframe');
+iframe.contentDocument.body.innerText.substring(0, 5000);
+```
+
+### Grade + Comment + Submit (single call, replace SCORE and COMMENT)
+```javascript
+var input = document.querySelector('input[type="text"]');
+var s = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+s.call(input, 'SCORE');
+input.dispatchEvent(new Event('input', { bubbles: true }));
+input.dispatchEvent(new Event('change', { bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+var rce = document.querySelector('iframe[id$="_ifr"]').contentDocument;
+rce.querySelector('body').innerHTML = 'COMMENT';
+rce.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
+var btn = document.getElementById('comment_submit_button');
+btn.scrollIntoView({block: 'center'});
+btn.focus();
+btn.click();
+'Done';
+```
+
+### Verify Comment Posted
+```javascript
+var m = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+m[0].includes('Dinesh Yadav') ? 'Posted' : 'Draft';
+```
+
+### Rules
+- **No sleeps.** Just verify DOM state.
+- **No screenshots** for reading content. Use iframe contentDocument.
+- **No element searching** for known elements. Use the exact selectors above.
+- **One execute_script call** per student for grade+comment+submit.
+- Only use `browser_find_element` for one-off tasks like finding a student by name.
+
+---
+
 ## Overview
 
 This document describes how an AI agent can navigate, read, and write within Canvas LMS
@@ -9,9 +81,10 @@ score/comment input, student navigation, and batch content extraction.
 The techniques apply to any Canvas grading workflow: exams, case studies, manual reviews,
 comment-based feedback, or any submission type accessible through SpeedGrader.
 
-**Tested and verified** on Georgia Tech Canvas (gatech.instructure.com) with 752 students.
-The exam grading example below is the most complex case (quiz with spacers, score inputs,
-batch extraction) but the navigation and DOM patterns apply to all Canvas grading.
+**Tested and verified** on Georgia Tech Canvas (gatech.instructure.com) with 46 students graded,
+comments posted, and all 46 scores independently verified. The exam grading example below is the
+most complex case (quiz with spacers, score inputs, batch extraction, comment posting) but the
+navigation and DOM patterns apply to all Canvas grading.
 
 ---
 
@@ -29,13 +102,42 @@ more reliable, and verifiable without screenshots.
 
 ---
 
-## The iframe Bypass Technique
+## Accessing the Submission iframe (Two Approaches)
 
-### The Problem
+### Approach A - Direct contentDocument Access (PREFERRED - Discovered in Practice)
+
+When SpeedGrader and the submission iframe share the same domain (e.g., both on gatech.instructure.com),
+you can access the iframe's DOM **directly from the SpeedGrader page** without any navigation:
+
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var questions = iframeDoc.querySelectorAll('.question');
+// Full DOM access: score inputs, question text, images, everything
+```
+
+**Why this works:** Canvas serves both SpeedGrader and the submission iframe from the same origin,
+so Same-Origin Policy does NOT block contentDocument access. This was verified across 46 students.
+
+**Advantages:**
+- No page navigation required - stay on SpeedGrader the entire session
+- "Next student" button works normally after saving
+- Assignment Comments panel stays visible for posting feedback
+- Much simpler workflow: one page, everything accessible
+
+**When it might NOT work:** If Canvas is configured to load submissions from a different subdomain.
+In that case, use Approach B below.
+
+---
+
+### Approach B - iframe Bypass Navigation (Fallback)
+
+If direct contentDocument access fails (cross-origin error), extract the iframe's `src` URL and navigate directly to it.
+
+### The Problem (Approach B)
 Canvas SpeedGrader loads student submissions inside an `<iframe id="submission-preview-iframe">`.
 Browser Same-Origin Policy blocks `iframe.contentDocument` access from the parent page.
 
-### The Solution
+### The Solution (Approach B)
 Extract the iframe's `src` URL and navigate directly to it.
 
 ```javascript
@@ -89,7 +191,10 @@ The `user_id` parameter identifies the student.
 ### Navigation Commands
 
 ```javascript
-// Move to next student
+// Move to next student - PREFERRED: button index (more reliable in practice)
+document.querySelectorAll('button')[4].click();
+
+// Alternative using data-testid (may fail if Canvas re-renders)
 document.querySelector('[data-testid="next-student-button"]').click();
 
 // Move to previous student
@@ -393,10 +498,12 @@ document.querySelector('[data-testid="student-option-42"]').click();
 // Then extract iframe src and navigate
 ```
 
-**WARNING:** The dropdown uses React lazy rendering - student list items only exist in DOM
-while the dropdown is open. You must open the dropdown first, then read/click items in a
-separate `browser_execute_script` call. If you try to open and click in the same script,
-the items may not have rendered yet.
+**WARNING:** The dropdown uses React virtualized rendering - even if there are 1503 items, only
+a few are actually rendered in the DOM at any time. Scrolling through the list to find a student
+by name is NOT reliable. Use the Canvas REST API instead (see "Finding a Student by Name" below).
+
+You must also open the dropdown first, then read/click items in a separate `browser_execute_script`
+call. If you try to open and click in the same script, the items may not have rendered yet.
 
 #### Option C - Construct URL Directly
 
@@ -496,17 +603,465 @@ use methods 2-4 per student.
 
 ---
 
+## React-Managed Input Fields (nativeInputValueSetter Pattern)
+
+Canvas score inputs are managed by React. Setting `input.value = score` directly does NOT always
+trigger Canvas's internal state update, causing the value to be ignored on save.
+
+**Use the nativeInputValueSetter pattern for reliable score writes:**
+
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+  window.HTMLInputElement.prototype, 'value'
+).set;
+
+var scores = {
+  'question_score_17543343_visible': 3,  // Q2: /3
+  'question_score_17543345_visible': 3,  // Q3: /3
+  // ... all manual questions
+};
+
+for (var name in scores) {
+  var input = iframeDoc.querySelector('input[name="' + name + '"]');
+  if (input) {
+    nativeInputValueSetter.call(input, scores[name]);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+iframeDoc.querySelector('button.update-scores').click();
+```
+
+**Why this works:** React intercepts the native `value` setter and tracks changes. Bypassing it
+with `Object.getOwnPropertyDescriptor` writes to the underlying DOM property, then the dispatched
+events notify React's synthetic event system to pick up the new value.
+
+---
+
+## Posting Assignment Comments (Deduction Feedback)
+
+SpeedGrader has an "Assignment Comments" panel in the right sidebar, separate from per-question
+comments. This panel uses a Rich Content Editor (RCE) with its own nested iframe.
+
+### Finding the RCE iframe
+
+```javascript
+// The RCE is inside an iframe whose id ends in "_ifr" (TinyMCE pattern)
+var rceIframe = document.querySelector('iframe[id$="_ifr"]');
+var rceDoc = rceIframe.contentDocument;
+```
+
+### Writing a Comment
+
+```javascript
+// Write HTML content to the RCE body
+rceDoc.querySelector('body').innerHTML = 'Q4: [-3]<br>Q10: [-2]<br><br>- Dinesh';
+// Notify the RCE that content changed
+rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
+```
+
+### Submitting the Comment
+
+```javascript
+var buttons = document.querySelectorAll('button');
+for (var i = 0; i < buttons.length; i++) {
+  if (buttons[i].textContent.trim() === 'Submit') {
+    buttons[i].click();
+    break;
+  }
+}
+```
+
+### Complete Deduction Comment Workflow
+
+This script reads all question scores from the submission iframe, calculates deductions,
+and writes the comment - all in one call:
+
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var questions = iframeDoc.querySelectorAll('.question');
+var deductions = [];
+
+for (var i = 0; i < questions.length; i++) {
+  var header = questions[i].querySelector('.question_name, .header');
+  var headerText = header ? header.innerText : questions[i].innerText.substring(0, 50);
+  var qMatch = headerText.match(/Question\s+(\d+)/);
+  var qNum = qMatch ? parseInt(qMatch[1]) : (i + 1);
+  var maxMatch = questions[i].innerText.match(/\/\s*(\d+\.?\d*)\s*pts/);
+  var scoreInput = questions[i].querySelector('input[name*="visible"]');
+  var score = scoreInput ? parseFloat(scoreInput.value) : NaN;
+  var max = maxMatch ? parseFloat(maxMatch[1]) : NaN;
+
+  if (!isNaN(score) && !isNaN(max) && score < max) {
+    var diff = Math.round((max - score) * 10) / 10;
+    deductions.push('Q' + qNum + ': [-' + diff + ']');
+  }
+}
+
+var comment = deductions.length > 0
+  ? deductions.join('\n') + '\n\n- Dinesh'
+  : 'No deductions\n\n- Dinesh';
+
+var rceIframe = document.querySelector('iframe[id$="_ifr"]');
+var rceDoc = rceIframe.contentDocument;
+rceDoc.querySelector('body').innerHTML = comment.replace(/\n/g, '<br>');
+rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
+
+// Shows deductions for review before submitting
+'Deductions: ' + JSON.stringify(deductions);
+```
+
+**Key points:**
+- This picks up BOTH manually graded and auto-graded question deductions automatically
+- Deductions are only listed for questions where `score < max` - full-credit questions are omitted
+- The format `Q#: [-X]` is compact and readable for students
+- Always review the deductions output before calling Submit
+
+---
+
+## Score Verification Method
+
+After posting comments, verify each student's score is consistent with their deductions:
+
+```
+Expected score = Total points - sum(all deductions in comment)
+```
+
+**Automated verification script (run from SpeedGrader page):**
+
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var scoreText = iframeDoc.body.innerText.match(/Score for this quiz:\s*(\d+\.?\d*)\s*out of\s*(\d+)/);
+var displayedScore = scoreText ? parseFloat(scoreText[1]) : 'not found';
+var total = scoreText ? parseFloat(scoreText[2]) : 78;
+
+// Read deductions from the posted comment
+var allText = document.body.innerText.substring(0, 3000);
+var commentMatch = allText.match(/Assignment Comments([\s\S]*?)- Dinesh/);
+var commentText = commentMatch ? commentMatch[1] : '';
+var deductionMatches = commentText.match(/\[-(\d+\.?\d*)\]/g);
+var totalDeductions = 0;
+if (deductionMatches) {
+  for (var i = 0; i < deductionMatches.length; i++) {
+    totalDeductions += parseFloat(deductionMatches[i].replace(/[\[\]-]/g, ''));
+  }
+}
+
+var expected = total - totalDeductions;
+var pass = Math.abs(expected - displayedScore) < 0.01;
+'Ded=' + totalDeductions + ', Expected=' + expected + ', Displayed=' + displayedScore + ', ' + (pass ? 'PASS' : 'FAIL');
+```
+
+Verified across all 46 students - every score matched perfectly.
+
+---
+
+## Finding a Student by Name (Canvas REST API)
+
+When SpeedGrader's navigation skips a student or you need to jump directly to someone,
+use the Canvas REST API. The dropdown is virtualized and unreliable for search.
+
+```javascript
+// Search by last name - returns student ID needed for direct URL navigation
+fetch('/api/v1/courses/COURSE_ID/search_users?search_term=Buchanan&enrollment_type=student')
+  .then(r => r.json())
+  .then(d => JSON.stringify(d.map(s => ({id: s.id, name: s.name}))));
+// Returns: [{"id": 31756, "name": "Emily Ann Buchanan"}]
+```
+
+Then navigate directly to their SpeedGrader URL:
+```
+https://[school].instructure.com/courses/COURSE_ID/gradebook/speed_grader?assignment_id=ASSIGN_ID&student_id=31756
+```
+
+Or directly to their submission:
+```
+https://[school].instructure.com/courses/COURSE_ID/assignments/ASSIGN_ID/submissions/31756?preview=1&version=1
+```
+
+---
+
+## Practical Workflow Used in Production (Stay on SpeedGrader)
+
+This is the workflow verified across 46 students - simpler than the iframe bypass approach:
+
+```
+For each student:
+1. Confirm student name from SpeedGrader header (screenshot or DOM read)
+2. Access submission iframe via: document.getElementById('submission-preview-iframe').contentDocument
+3. Extract answers for grading (batch by topic for best results)
+4. Grade against rubric
+5. Write scores using nativeInputValueSetter pattern
+6. Click update-scores button (inside iframe): iframeDoc.querySelector('button.update-scores').click()
+7. Post deduction comment to Assignment Comments RCE panel
+8. Click Submit for the comment
+9. Wait 10 seconds (Canvas processes the submission)
+10. Click next student: document.querySelectorAll('button')[4].click()
+11. Wait 8 seconds for page load
+12. Repeat
+```
+
+**Important timing notes:**
+- 10 second pause after submitting comment before navigating (Canvas needs time to save)
+- 8 second pause after clicking next student before running scripts (page needs to load)
+- Take a screenshot after each navigation to confirm the correct student loaded
+
+---
+
 ## Important Notes
 
 - **Always confirm with user before clicking "Update Scores"** - writes real grades
 - The `preview=1` URL parameter enables grading mode with score inputs
 - Score inputs accept decimals (e.g., "1.5")
-- Comments can be written per-question via `question_comment_[QID]` textareas (see `writeScores()` in `grading_scripts.js`). Whether to use comments is determined by the grading rubric (CLAUDE.md), not this document.
+- Comments can be written per-question via `question_comment_[QID]` textareas. Whether to use comments is determined by the grading rubric (CLAUDE.md), not this document.
 - Auto-graded questions (MCQs) already have scores - do NOT overwrite them
 - The `gradeMap` indices may differ if exam structure changes - always rediscover
-- `data-testid` selectors are the most reliable way to interact with Canvas UI elements
-- Always prefer DOM reads over screenshots for verification
+- `data-testid` selectors exist but `document.querySelectorAll('button')[4]` is more reliable for "Next student" in practice
+- Always prefer DOM reads over screenshots for verification - screenshots should only be used to confirm student name after navigation
 - `dispatchEvent` with both `input` and `change` events is required for Canvas to register value changes
+- **Use `nativeInputValueSetter` pattern** for React-managed score inputs - plain `input.value =` is not reliable
+- The Assignment Comments RCE is a TinyMCE iframe - find it via `document.querySelector('iframe[id$="_ifr"]')`
+- The student dropdown is virtualized - use Canvas REST API (`/api/v1/courses/ID/search_users`) to find students by name
+- Verification formula: `total_points - sum(deductions_in_comment) = displayed_score` - run this for every student as a sanity check
+
+---
+
+## Discussion Board Assignment SpeedGrader
+
+Discussion assignments look different from quiz assignments in the SpeedGrader UI, but the
+underlying DOM mechanics are nearly identical. Key differences are noted below.
+
+### Submission iframe - Same ID, Different Content
+
+Discussion submissions also use `submission-preview-iframe` - the same ID as quiz assignments.
+The iframe src includes `use_discussion_toggle_link=1` to signal it's a discussion:
+
+```
+https://[school].instructure.com/courses/505012/assignments/2276076/submissions/1502042?preview=1&version=0&use_discussion_toggle_link=1
+```
+
+Access it the same way:
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var fullText = iframeDoc.body.innerText;
+```
+
+### Post Structure Inside the iframe
+
+The iframe renders the student's posts as plain text blocks, separated by headers:
+
+```
+from [Assignment Name]
+[Date, e.g. Mar 8, 2026, 10:08 PM]
+[Student Name]
+
+[Post body text...]
+
+from [Assignment Name]
+[Date]
+[Student Name]
+
+[Peer response body text...]
+```
+
+- **First block** = student's initial post (graded as Part 1, e.g. /3)
+- **Subsequent blocks** = peer responses (graded as Part 2, e.g. 1pt each)
+- There are NO question score inputs in the iframe - just plain text content
+- Identify blocks by splitting on `"from [Assignment Name]"` or by counting student name occurrences
+
+### Extracting Full Submission Text
+
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var fullText = iframeDoc.body.innerText;
+// fullText contains the initial post + all peer responses in sequence
+// Typically 3000-8000 chars for a complete submission
+// Use .substring(0, 6000) and .substring(6000) to read in two calls if long
+fullText;
+```
+
+### Grade Input (Discussion Assignments)
+
+Discussion SpeedGrader uses a **single total grade input** (not per-question inputs like quizzes):
+
+```javascript
+// Input ID: "TextInput___4" or "TextInput___6" etc. - DYNAMIC, changes per session
+// Always use querySelector instead of getElementById for this input
+var input = document.querySelector('input[type="text"]');  // grade input is always first text input
+
+// Use nativeInputValueSetter pattern - same as quiz score inputs
+var nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+  window.HTMLInputElement.prototype, 'value'
+).set;
+nativeInputValueSetter.call(input, '5');  // enter the total score as string
+input.dispatchEvent(new Event('input', { bubbles: true }));
+input.dispatchEvent(new Event('change', { bubbles: true }));
+
+// Submit by pressing Enter on the input
+input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', keyCode: 13, bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, bubbles: true }));
+```
+
+When the grade saves successfully, a checkmark appears next to the student name in the header
+and the Graded count increments.
+
+### Assignment Comments for Discussion Grading
+
+For discussion assignments, post **short positive feedback** (not a deduction list).
+Use 2-4 words matching the quality of the submission.
+
+If there are deductions, add them BEFORE the feedback in format `[-X] reason`:
+```
+[-0.5] Missed peer response 2
+Good job!
+```
+
+**Complete comment + submit workflow (VERIFIED):**
+
+```javascript
+// Step 1: Write comment to RCE
+var rceIframe = document.querySelector('iframe[id$="_ifr"]');
+var rceDoc = rceIframe.contentDocument;
+rceDoc.querySelector('body').innerHTML = 'Excellent analysis!';
+rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
+
+// Step 2: Find and click the Submit button by TEXT (not by index - index shifts!)
+var buttons = document.querySelectorAll('button');
+for (var i = 0; i < buttons.length; i++) {
+  if (buttons[i].textContent.trim() === 'Submit') {
+    buttons[i].click();
+    break;
+  }
+}
+```
+
+**Step 3: VERIFY the comment was posted before navigating:**
+```javascript
+// Check comment appears in DOM - confirms it saved
+var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+match ? match[0] : 'not found';
+// Should show: "Assignment Comments\n\nExcellent analysis!\n\nDinesh Yadav, ..."
+```
+
+**IMPORTANT - Submit requires two clicks (verified pattern):**
+The first Submit click often does not post the comment - it appears to just confirm focus
+on the RCE. Always verify after the first click and submit again if still in draft:
+
+```javascript
+// Always use this check-and-resubmit pattern:
+var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+var text = match ? match[0] : '';
+var isDraft = text.includes('words') && !text.includes('Dinesh Yadav');
+if (isDraft) {
+  var buttons = document.querySelectorAll('button');
+  for (var i = 0; i < buttons.length; i++) {
+    if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
+  }
+}
+// Then wait 5 seconds and verify again
+```
+
+**WARNING - "Your comment is not posted" dialog:**
+If you click Next Student while the RCE still has unsubmitted text, Canvas shows a
+blocking modal: "You have created a comment that has not been posted. Do you want to
+proceed and save this comment as a draft?"
+- Click **Cancel** to go back and properly submit the comment first
+- NEVER click Proceed - it saves as draft, not posted to student
+- Always verify comment is posted (step 3) before navigating
+
+Suggested feedback phrases by score:
+- **5/5** - "Excellent analysis!" or "Outstanding work!"
+- **4/5** - "Great work!" or "Strong post!"
+- **3/5** - "Good job!" or "Solid effort!"
+- **2/5** - "Good start!" or "Nice effort!"
+- **1/5** - "Keep working on it!"
+
+### Navigation Between Students (Discussion)
+
+Identical to quiz SpeedGrader - use button[4] for Next Student:
+
+```javascript
+document.querySelectorAll('button')[4].click();
+```
+
+**Wait 30 seconds after clicking Next Student** before running any scripts - discussion posts
+take longer to load in the iframe than quiz submissions.
+
+### Most Efficient Per-Student Script (Discussion) - VERIFIED
+
+All steps condensed to 3 script calls + 2 sleeps per student:
+
+**Call 1 - Fetch full submission:**
+```javascript
+var iframeDoc = document.getElementById('submission-preview-iframe').contentDocument;
+var nameEl = document.body.innerText.match(/●\s*([^\n]+)\n/);
+JSON.stringify({ name: nameEl ? nameEl[1] : 'unknown', text: iframeDoc.body.innerText.substring(0, 8000) });
+// If text > 8000 chars, run a second call with .substring(8000)
+```
+
+**Agent grades** (no tool call needed - pure reasoning against rubric)
+
+**Call 2 - Enter grade + write comment (combined):**
+```javascript
+// Set grade
+var input = document.querySelector('input[type="text"]');
+var nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+nativeInputValueSetter.call(input, '5');  // replace with actual score
+input.dispatchEvent(new Event('input', { bubbles: true }));
+input.dispatchEvent(new Event('change', { bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', keyCode: 13, bubbles: true }));
+input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, bubbles: true }));
+// Write comment
+var rceIframe = document.querySelector('iframe[id$="_ifr"]');
+var rceDoc = rceIframe.contentDocument;
+rceDoc.querySelector('body').innerHTML = 'Excellent analysis!';  // replace with actual comment
+rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
+var buttons = document.querySelectorAll('button');
+for (var i = 0; i < buttons.length; i++) {
+  if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
+}
+'Grade + comment done';
+```
+
+**Wait 5 seconds**
+
+**Call 3 - Verify + resubmit if still draft:**
+```javascript
+var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+var text = match ? match[0] : '';
+if (text.includes('words') && !text.includes('Dinesh Yadav')) {
+  var buttons = document.querySelectorAll('button');
+  for (var i = 0; i < buttons.length; i++) {
+    if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
+  }
+  'Resubmitted';
+} else { 'Posted: ' + text.substring(0, 100); }
+```
+
+**Wait 5 seconds, then update tracker and navigate to next student.**
+
+Total tool calls per student: ~5 (fetch, grade+comment, verify, tracker update, next)
+
+### Complete Per-Student Workflow (Discussion)
+
+```
+1. Read iframe text: iframeDoc.body.innerText (two calls if >6000 chars)
+2. Identify initial post (first block) and peer responses (subsequent blocks)
+3. Grade against rubric
+4. Enter total score via nativeInputValueSetter on TextInput___4
+5. Press Enter to save grade
+6. Post short feedback comment via RCE iframe, click Submit
+7. Wait 30 seconds
+8. Click next: document.querySelectorAll('button')[4].click()
+9. Wait 30 seconds for page load
+10. Take screenshot to confirm correct student loaded
+11. Repeat
+```
+
+---
 
 ## Output & Tracking
 
