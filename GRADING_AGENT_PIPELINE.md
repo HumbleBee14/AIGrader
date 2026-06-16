@@ -6,8 +6,12 @@ The Read tool can now read student PDF submissions directly with the `pages` par
 - `pages: "1-5"` reads pages 1-5, `pages: "8"` reads page 8 only
 - Max 20 pages per request
 - Renders PDF pages as images, so tables, graphs, and text are all visible
-- Requires poppler binaries installed (pdftoppm). Installed at `C:\Users\Humblebee\poppler\bin\` and added to Windows user PATH
+- Requires the poppler CLI (`pdftoppm`). macOS: `brew install poppler`. Windows: install poppler
+  and add its `bin\` to PATH. NOTE: the Read tool checks for poppler at session start, so if you
+  install it mid-session, render manually instead: `pdftoppm -png -r 150 file.pdf /tmp/out` then
+  read the resulting `/tmp/out-N.png` files.
 - Use this to verify extracted markdown against the original PDF, especially for tables and graphs
+  (the markdown extraction can merge/lose layout - always spot-check the rubric PDF this way)
 
 ## Canvas SpeedGrader - Locked Patterns (NEVER explore, just use these)
 
@@ -1060,6 +1064,227 @@ Total tool calls per student: ~5 (fetch, grade+comment, verify, tracker update, 
 10. Take screenshot to confirm correct student loaded
 11. Repeat
 ```
+
+---
+
+## GENERIC CASE STUDY / ASSIGNMENT GRADING
+
+Use this section for grading any assignment in SpeedGrader where the score is a single total
+(not per-question), e.g. case studies, discussions, projects. The grade / comment / submit /
+navigation mechanics below are the same regardless of submission type; only the READ step
+depends on how the submission is rendered.
+
+The actual rubric, points, and feedback wording live in **CLAUDE.md** (re-read it each assignment,
+since it is swapped per case study). This document only covers HOW to drive Canvas, not WHAT to score.
+
+> NOTE: Submissions come in different shapes (webpage/discussion text rendered in the iframe,
+> PDF previews, code-based, etc.). Only the **webpage/discussion text** shape has been
+> characterized and verified live so far - see the READ method below. For other shapes, FIRST
+> inspect the page (screenshot + the Step 0 probe) to learn how that type is actually rendered,
+> then document the verified method here. Do NOT assume selectors for a shape you have not seen.
+
+### Step 0 - Inspect an unfamiliar submission (run once per new assignment type)
+
+```javascript
+var f = document.getElementById('submission-preview-iframe');
+JSON.stringify({
+  hasIframe: !!f,
+  iframeSrc: f ? f.src : null,                 // hints at type (preview=1, discussion_toggle, file/.pdf)
+  bodyStart: f && f.contentDocument ? f.contentDocument.body.innerText.substring(0,200) : 'cross-origin',
+  embeds: f && f.contentDocument ? f.contentDocument.querySelectorAll('embed,object,iframe,canvas,pre,code,img').length : 0
+});
+```
+Pair this with a screenshot the first time. Once you know how the type renders, add a verified
+READ method for it here.
+
+### READ method - Webpage / discussion-board text (VERIFIED)
+The post (and any peer replies) render as plain text in the iframe. Read it all in one call;
+there is no need to click "view the full discussion" - replies are already in the text as
+repeated header blocks (`from [Assignment]` + timestamp + name) with later timestamps.
+
+```javascript
+var d = document.getElementById('submission-preview-iframe').contentDocument;
+d.body.innerText;   // original post + all peer replies; read .substring(8000) for a 2nd page if long
+```
+- First/longest block = original post. Later blocks = peer responses (count them against the rubric).
+- Identify replies by extra header blocks / later timestamps, NOT by name (same name repeats).
+- If `contentDocument` is cross-origin (rare), grab `iframe.src` and `browser_navigate` to it (Approach B above), read, then navigate back to SpeedGrader WITH `&student_id=` to keep position.
+
+### Step 1 - Get the student name (for the tracker)
+Name comes from the SpeedGrader header, not the submission body:
+```javascript
+(document.querySelector('[data-testid="student_select_menu"]')||{}).innerText || document.title;
+```
+
+### Step 2 - Grade + comment + submit in ONE call (verified selectors)
+- Grade input = first `input[type="text"]` (its id like `TextInput___0` is DYNAMIC - always use querySelector).
+- Comment editor = TinyMCE iframe `iframe[id$="_ifr"]`; set `body.innerHTML` (use `<br>` for line breaks).
+- Submit button = stable id `comment_submit_button` (text "Submit Comment") - click by id; if that id
+  is ever absent, fall back to scanning buttons for text "Submit".
+
+```javascript
+// --- grade (replace SCORE) ---
+var input = document.querySelector('input[type="text"]');
+var setV = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+setV.call(input, 'SCORE');
+input.dispatchEvent(new Event('input',{bubbles:true}));
+input.dispatchEvent(new Event('change',{bubbles:true}));
+input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));
+// --- comment (replace COMMENT html) ---
+var rce = document.querySelector('iframe[id$="_ifr"]').contentDocument;
+rce.querySelector('body').innerHTML = 'COMMENT';
+rce.querySelector('body').dispatchEvent(new Event('input',{bubbles:true}));
+// --- submit (stable id, fallback to text scan) ---
+var b = document.getElementById('comment_submit_button');
+if (!b) { var bs=document.querySelectorAll('button'); for (var i=0;i<bs.length;i++){ if(bs[i].textContent.trim()==='Submit'){b=bs[i];break;} } }
+b.scrollIntoView({block:'center'}); b.focus(); b.click();
+'done';
+```
+
+### Step 3 - Verify posted, resubmit once if still draft
+The first Submit click sometimes only confirms focus. Verify, and click again if still a draft.
+(Replace the grader-name check with whatever name CLAUDE.md / the session uses.)
+```javascript
+var m = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+var t = m ? m[0] : '';
+if (t.includes('words') && !t.includes('GRADER_NAME')) {
+  (document.getElementById('comment_submit_button')||{click:function(){}}).click(); 'resubmitted';
+} else { 'Posted'; }
+```
+
+### Step 4 - Next / previous student
+```javascript
+document.querySelector('[data-testid="next-student-button"]').click();      // next
+document.querySelector('[data-testid="previous-student-button"]').click();  // previous
+// Fallback if testid fails: document.querySelectorAll('button')[4].click();
+```
+After clicking Next, the submission reloads - give it a moment, then re-read (Step 0/Shape).
+If a "comment not posted / save as draft" modal appears, click **Cancel**, finish submitting
+(Step 2/3), then navigate. **Never click Proceed** - it saves a draft instead of posting.
+
+### Per-student loop
+```
+1. Read submission (verified method above; inspect first if it is a new/unfamiliar type)
+2. Get student name (Step 1)
+3. Grade against CLAUDE.md rubric (pure reasoning, no tool call)
+4. Grade + comment + submit (Step 2)
+5. Verify posted, resubmit if draft (Step 3)
+6. Update GRADING_TRACKER.md
+7. Next student (Step 4); repeat
+```
+
+---
+
+## OFFLINE PDF-REPORT GRADING (not Canvas SpeedGrader)
+
+Use this section when the submission type is a **downloaded PDF report** graded locally (not live
+in the browser). This is a different submission type from the Canvas/discussion flows above:
+there is no iframe, no grade input, no Submit button. The agent reads extracted markdown, scores
+against CLAUDE.md, and writes a plain-text feedback file next to each submission.
+
+This is the flow used for assignments like the **Data Profile Assignment** (Homework Project #1).
+As with Canvas grading, the rubric/points/feedback wording live in **CLAUDE.md** (re-read it per
+assignment); this document only covers HOW to run the offline flow.
+
+### Folder layout (convention for any PDF-report assignment)
+```
+submissions/
+  original/                  <- the original .pdf (and any .ipynb) submissions
+    <base>.pdf
+    <base>.txt               <- YOUR grading feedback goes here (same base name, .txt)
+  processed/                 <- machine-extracted, READ-ONLY for grading
+    <base>/
+      <base>.md              <- text + tables (read this to grade)
+      <base>_tables.md       <- table fallback if a table looks broken
+      images/                <- embedded figures (e.g. Sankey diagram) - open to verify charts
+Rubric/
+  *.pdf                      <- instructions / FAQ / grading rubric
+  processed/<name>/...       <- same extraction, for building CLAUDE.md
+```
+
+### Step 1 - Extract PDFs to gradeable markdown (once per assignment)
+```
+python3 scripts/pdf_extractor.py --batch submissions/original/
+```
+Outputs to `submissions/processed/<base>/` (md + tables + images). Requires the python libs
+`pymupdf pymupdf4llm pdfplumber`. To read a rubric/submission PDF directly as rendered pages
+(to catch layout the markdown loses), the Read tool needs the **poppler** CLI (`brew install
+poppler`); or render manually: `pdftoppm -png -r 150 file.pdf /tmp/out` then read the PNGs.
+
+### Step 2 - Grade one student (pure reasoning, no tool call to grade)
+1. Read `submissions/processed/<base>/<base>.md` in full (use `_tables.md` if a table is broken).
+2. Open `images/` PNGs to verify any chart the rubric checks (e.g. the Sankey dataflow balance).
+3. Score the content against the CLAUDE.md rubric.
+
+### Step 3 - Write the grading feedback file (THE key output)
+Write **one `.txt` per student** into the **common submission root** `submissions/original/`,
+named with the **exact same base filename as the PDF** but `.txt`:
+```
+submissions/original/longxinyi_1687316_74455047_xlong45_Assignment_1.pdf   <- submission
+submissions/original/longxinyi_1687316_74455047_xlong45_Assignment_1.txt   <- feedback (you write)
+```
+Do NOT put feedback inside `processed/` - that folder is read-only extracted text. The `.txt`
+lives beside the PDF, matched by name, so the instructor can pair them trivially.
+
+### Feedback file format (score on top, deductions, two-word feedback)
+The `.txt` has exactly three parts in this order:
+1. **Total score on top:** `NN/MAX` (the agent's score; for Data Profile it is out of 90).
+2. Blank line, then **deduction lines** `[-X] short reason` (one per rubric violation, omit
+   full-credit items). Skip this part entirely if there are no deductions.
+3. Blank line, then a **TWO-WORD feedback** (e.g. "Excellent work!", "Good job!"). Not a sentence,
+   not reflective - just two words matching the result.
+
+No per-step narrative, no "Notes" section, no long closing sentence. Exact deduction wording and
+the two-word feedback bands live in the assignment's CLAUDE.md.
+
+**Sample feedback file (several deductions):**
+```
+71/90
+
+[-6] Fewer than 5 categories identified (only 2).
+[-5] No accuracy percentages given for categories.
+[-3] Most accurate category does not match the stats table.
+[-5] Missing privacy discussion in the reflection.
+
+Good job!
+```
+
+**Sample feedback file (no deductions):**
+```
+90/90
+
+Excellent work!
+```
+
+> Whether the score itself is entered (and where - Canvas, a tracker, or in the .txt) is defined
+> by the assignment's CLAUDE.md, not this doc. For assignments where the instructor adds part of
+> the score separately (e.g. formatting points), grade only the agent's portion and say so in CLAUDE.md.
+
+### Per-student loop (offline PDF)
+```
+1. Read processed/<base>/<base>.md  (+ _tables.md and images/ for charts).
+   Fall back to the original PDF only if the extraction is unreadable.
+2. Grade against the CLAUDE.md rubric (pure reasoning). Grade leniently:
+   deduct ONLY for missing or wrong answers. Validate any chart image (e.g. Sankey
+   flows must balance left=middle=right) - students sometimes fake the numbers.
+3. Write submissions/original/<base>.txt  (deduction lines + one closer)
+4. Update GRADING_TRACKER.md  (see below)
+5. If a repeated student mistake shows up, log it in CLAUDE.md "Common Mistakes"
+6. Next student; repeat
+```
+
+### Updating GRADING_TRACKER.md
+`GRADING_TRACKER.md` is the live progress file at the repo root - a simple checklist of the
+roster, one student per line. After grading a student, flip their line from unchecked to checked
+and append the score:
+```
+- [ ] Last, First            <- not yet graded
+- [x] Last, First - NN/90    <- graded (NN = score out of 90)
+```
+Keep the tracker as JUST the checklist - no instructions or rubric notes inside it (those live
+here and in CLAUDE.md). Match the tracker name to the submission; if a roster name has no matching
+submission PDF, mark it `(no PDF)` rather than checking it. The tracker is the source of truth for
+what is done, so update it immediately after each student's `.txt` is written.
 
 ---
 

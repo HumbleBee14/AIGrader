@@ -66,9 +66,12 @@ def extract_pdf(pdf_path: str, output_dir: str = None):
     pdf_path = os.path.abspath(pdf_path)
     base_name = os.path.splitext(os.path.basename(pdf_path))[0]
 
-    # Output dir defaults to same folder as PDF
+    # Output dir defaults to a sibling "processed/" folder next to the PDF's
+    # directory, e.g. submissions/original/x.pdf -> submissions/processed/x/
     if output_dir is None:
-        output_dir = os.path.join(os.path.dirname(pdf_path), "extracted", base_name)
+        src_dir = os.path.dirname(pdf_path)
+        processed_root = os.path.join(os.path.dirname(src_dir), "processed")
+        output_dir = os.path.join(processed_root, base_name)
     os.makedirs(output_dir, exist_ok=True)
 
     images_dir = os.path.join(output_dir, "images")
@@ -139,7 +142,8 @@ def batch_extract(folder_path: str):
         return
 
     print(f"Found {len(pdfs)} PDFs in {folder_path}\n")
-    output_base = os.path.join(folder_path, "extracted")
+    # Mirror single-file behavior: output to a sibling "processed/" folder.
+    output_base = os.path.join(os.path.dirname(folder_path), "processed")
 
     results = []
     for i, pdf_file in enumerate(sorted(pdfs), 1):
