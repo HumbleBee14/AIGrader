@@ -44,8 +44,11 @@ iframe.contentDocument.body.innerText.substring(0, 5000);
 ```
 
 ### Grade + Comment + Submit (single call, replace SCORE and COMMENT)
+> SUPERSEDED - see "Corrections from the Final Exam run" below. The single-call form does not
+> post (setContent and Submit must be separate calls) and the selector hits the wrong field for
+> multi-attempt students. Use the 3-call loop in Corrections item 5.
 ```javascript
-var input = document.querySelector('input[type="text"]');
+var input = document.querySelector('input[id^="TextInput"]');
 var s = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
 s.call(input, 'SCORE');
 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -66,6 +69,8 @@ btn.click();
 var m = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
 m[0].includes('Dinesh Yadav') ? 'Posted' : 'Draft';
 ```
+> Weak check - the grader name is already present if the student was commented on before.
+> Prefer the before/after `Delete comment` count in Corrections item 2.
 
 ### Rules
 - **No sleeps.** Just verify DOM state.
@@ -73,6 +78,100 @@ m[0].includes('Dinesh Yadav') ? 'Posted' : 'Draft';
 - **No element searching** for known elements. Use the exact selectors above.
 - **One execute_script call** per student for grade+comment+submit.
 - Only use `browser_find_element` for one-off tasks like finding a student by name.
+
+---
+
+## CORRECTIONS FROM THE FINAL EXAM RUN (Aug 2026) - READ BEFORE GRADING
+
+Verified live across 45 PDF-report submissions. Three items below **override** the patterns
+above, which are subtly wrong on the current Canvas build and will silently corrupt grades.
+
+### 1. The grade box is NOT always the first text input
+
+`document.querySelector('input[type="text"]')` is **WRONG**. Students with more than one
+submission attempt get an attempt-picker `<Select>` rendered ahead of the grade box, so the
+first text input returns something like `"Aug 1 at 5:23 PM"` and the score goes nowhere.
+This happened silently on a real student.
+
+```javascript
+// CORRECT - the grade box always carries an id beginning "TextInput"
+var gradeBox = document.querySelector('input[id^="TextInput"]');
+```
+
+Always read the value back after writing. If it is not the number you wrote, you hit the
+wrong field.
+
+### 2. The comment editor does NOT clear after a successful post
+
+The doc above says to verify by checking `tinymce.editors[0].getContent() === ''`. On this
+build the editor **keeps its text after posting**, so that check reports a false failure and
+tempts you into re-clicking Submit. Verify by counting posted comments instead:
+
+```javascript
+window.nDel = function () {
+  return Array.from(document.querySelectorAll('button,a'))
+    .filter(b => /Delete comment/i.test(b.getAttribute('aria-label') || b.textContent || '')).length;
+};
+// capture nDel() BEFORE submitting, require it to increase AFTER, and require no "Draft"
+```
+
+A student's own pre-existing comment makes the starting count non-zero, so compare
+before/after per student, never against zero. Clear the editor yourself with
+`setContent('')` after confirming, or Canvas throws the save-as-draft modal on navigation.
+
+### 3. setContent and the Submit click must be in SEPARATE execute_script calls
+
+Putting them in one call posts nothing. Verified repeatedly. Also, `browser_action_input`
+click on `#comment_submit_button` intermittently hangs with "actionability check timed out"
+even though the button is enabled and in-viewport. The reliable submit is a dispatched
+mouse-event sequence:
+
+```javascript
+var b = document.getElementById('comment_submit_button');
+b.scrollIntoView({block: 'center'});
+['pointerdown','mousedown','pointerup','mouseup','click']
+  .forEach(t => b.dispatchEvent(new MouseEvent(t, {bubbles:true, cancelable:true, view:window})));
+```
+
+Canvas also lags a beat behind the click, so a verify in the very next call can still read
+"not posted" - re-verify once more before concluding it failed and re-clicking.
+
+### 4. Match students by attachment_id, never by name
+
+Canvas exports submissions as `<lastfirst>_<canvasId>_<attachmentId>_<gtUser>_<Assignment>.pdf`.
+The **third field is the attachment_id**, and it appears verbatim in the submission iframe URL.
+This gives an exact numeric identity check so you can never post one student's grade to another:
+
+```javascript
+var f = document.getElementById('submission-preview-iframe');
+var attachmentId = f.src.match(/attachment_id%22:(\d+)/)[1];   // e.g. "75603993"
+```
+
+Rosters contain near-duplicate names (this run had both a *Daniel Mark Grigsby* and a
+*Christopher William Grigsby*) - names are not a safe key. The second filename field is the
+Canvas `student_id` and matches the `student_id` URL param, as a secondary check.
+
+### 5. Verified per-student loop (3 tool calls, PDF-report assignments)
+
+Load the full grade table onto `window` once at the start (keyed by attachment_id), so each
+student's score and comment are looked up from Canvas's own ID rather than retyped per student.
+The table survives student navigation because SpeedGrader does not do a full page reload.
+
+```
+Call 1  step1()  -> read attachment_id, look up score+comment, guard against
+                    already-graded / not-in-table, snapshot nDel(), setContent()
+Call 2  click()  -> dispatched mouse-event Submit (MUST be its own call)
+Call 3  step2()  -> confirm nDel() increased and no Draft, clear editor,
+                    write score to input[id^="TextInput"], read it back,
+                    mark done, click next-student
+```
+
+Guard `step1` with a `window.DONE` map keyed by attachment_id. After `step2` clicks next, the
+iframe may still hold the previous student for a moment - the guard makes a stale read return
+`ALREADY DONE` and write nothing, instead of double-posting.
+
+Students with **no submission** return no iframe at all (`step1` returns `no iframe yet`).
+Confirm against the roster and skip them rather than retrying.
 
 ---
 
@@ -922,58 +1021,87 @@ If there are deductions, add them BEFORE the feedback in format `[-X] reason`:
 Good job!
 ```
 
-**Complete comment + submit workflow (VERIFIED):**
+**CRITICAL ORDER: post the COMMENT FIRST, then set the grade.** Setting the grade triggers a
+page re-render that de-settles the tab and breaks the comment editor if the comment is not
+already submitted. Grade saves automatically; the comment is the part that needs an explicit
+Submit. (Comment -> Submit -> verify -> grade.)
+
+**Comment-posting on the current Canvas (TinyMCE + React) - VERIFIED working method (Jul 4 2026):**
+
+Pure element/API access works - NO coordinate clicks needed. `tinymce.editors[0].setContent()`
+DOES commit correctly as long as you fire both `input` and `change`, then click Submit natively:
 
 ```javascript
-// Step 1: Write comment to RCE
-var rceIframe = document.querySelector('iframe[id$="_ifr"]');
-var rceDoc = rceIframe.contentDocument;
-rceDoc.querySelector('body').innerHTML = 'Excellent analysis!';
-rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
-
-// Step 2: Find and click the Submit button by TEXT (not by index - index shifts!)
-var buttons = document.querySelectorAll('button');
-for (var i = 0; i < buttons.length; i++) {
-  if (buttons[i].textContent.trim() === 'Submit') {
-    buttons[i].click();
-    break;
-  }
-}
+var ed = window.tinymce.editors[0];
+ed.focus();
+ed.setContent('COMMENT');
+ed.fire('input');
+ed.fire('change');
+var b = document.getElementById('comment_submit_button');
+['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(type){
+  b.dispatchEvent(new MouseEvent(type, {bubbles:true, cancelable:true, view:window}));
+});
+'done';
 ```
 
-**Step 3: VERIFY the comment was posted before navigating:**
-```javascript
-// Check comment appears in DOM - confirms it saved
-var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
-match ? match[0] : 'not found';
-// Should show: "Assignment Comments\n\nExcellent analysis!\n\nDinesh Yadav, ..."
+Note: the on-screen "0 words" counter under the input box does NOT update from `.fire()` events
+and will still read "0 words" even after a successful post - this is a stale display artifact,
+not a signal that the post failed. Verify with the check below instead of trusting the counter.
+
+**Do NOT use a synthetic `b.click()` or manually-dispatched pointer/mouse events for Submit -
+both are unreliable.** `b.click()` frequently no-ops right after `setContent()` even though
+`disabled` reads false, and hand-built `dispatchEvent(new PointerEvent(...))` sequences are
+*still* intermittent (verified repeatedly Jul 4 2026 - sometimes needs 2-3 retries, occasionally
+never lands no matter how many synthetic events are layered on).
+
+**The reliable method is `browser_action_input` with a CSS selector** (the MCP tool's own
+selector-based click), which sends a real trusted input event rather than a page-script-dispatched
+one:
+
+```
+browser_action_input(tabId, action: "click", selector: "#comment_submit_button")
 ```
 
-**IMPORTANT - Submit requires two clicks (verified pattern):**
-The first Submit click often does not post the comment - it appears to just confirm focus
-on the RCE. Always verify after the first click and submit again if still in draft:
+This is still element-based (no x/y coordinates to compute or maintain), and worked on the first
+try in every case where the `execute_script`-dispatched event sequence had failed 2+ times. Use
+`execute_script` for `setContent()`/`.fire()` on the editor, then switch to `browser_action_input`
+with the selector for the Submit click itself. Always verify with the check below.
 
+**When grading two tabs at once, `browser_action_input` only works reliably on the currently
+ACTIVE tab.** If you clicked in tab B last, tab A's `browser_action_input` click will hang with
+"page JS may still be busy - actionability check timed out" even though the button is visible,
+enabled, and in-viewport (verified Jul 4 2026) - it is waiting on OS-level focus/foreground state
+that a background tab doesn't have. Symptom: `execute_script` on the same tab still works fine
+(content, disabled state, etc. all read correctly) but the click never registers. Fix: nothing
+wrong with the button - just switch/bring that tab to active before retrying the click (or accept
+some serialization: finish tab A's Submit click before doing tab B's). `browser_navigate` on the
+inactive tab also makes it active as a side effect - useful if there's no direct "activate tab"
+call, but it reloads the page and wipes any unsaved comment/grade state, so only use it as a last
+resort and redo the comment+grade from scratch after.
+
+**Combining comment + grade into a single `execute_script` call (saves one round trip) works, but
+only if you dispatch the Submit click and set the grade in the same call - do not check "posted"
+between them in the same call, since Canvas's comment-post confirmation can lag a beat behind the
+synchronous script and a same-call check right after the click can read as `false` even though the
+comment lands moments later** (verified Jul 4 2026 - the comment posted correctly even though an
+in-call check immediately after the click still read "Draft"). Structure it as: dispatch the
+Submit event sequence, then immediately set the grade input in the same script, then return
+without checking - verify posted/graded in a SEPARATE follow-up call after the DOM has settled.
+
+**Verify posted (before navigating):**
 ```javascript
-// Always use this check-and-resubmit pattern:
-var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
-var text = match ? match[0] : '';
-var isDraft = text.includes('words') && !text.includes('Dinesh Yadav');
-if (isDraft) {
-  var buttons = document.querySelectorAll('button');
-  for (var i = 0; i < buttons.length; i++) {
-    if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
-  }
-}
-// Then wait 5 seconds and verify again
+// editor should be cleared, exactly one "Delete comment" with your phrase, and NO "Draft" label
+var ed = window.tinymce.editors[0].getContent().replace(/<[^>]*>/g,'').trim();
+var del = Array.from(document.querySelectorAll('button,a'))
+  .filter(b => /Delete comment/i.test(b.getAttribute('aria-label')||b.textContent||'')).length;
+JSON.stringify({ cleared: ed==='', deleteButtons: del, hasDraft: /Draft/i.test(document.body.innerText) });
+// posted == cleared:true && deleteButtons increased by 1 && hasDraft:false
 ```
 
 **WARNING - "Your comment is not posted" dialog:**
-If you click Next Student while the RCE still has unsubmitted text, Canvas shows a
-blocking modal: "You have created a comment that has not been posted. Do you want to
-proceed and save this comment as a draft?"
-- Click **Cancel** to go back and properly submit the comment first
-- NEVER click Proceed - it saves as draft, not posted to student
-- Always verify comment is posted (step 3) before navigating
+If you navigate to the next student while the editor still has unsubmitted text, Canvas shows a
+blocking modal offering to save it as a draft. NEVER save as draft - it is not shown to the
+student. Verify "posted" above (editor cleared) before navigating.
 
 Suggested feedback phrases by score:
 - **5/5** - "Excellent analysis!" or "Outstanding work!"
@@ -1007,47 +1135,32 @@ JSON.stringify({ name: nameEl ? nameEl[1] : 'unknown', text: iframeDoc.body.inne
 
 **Agent grades** (no tool call needed - pure reasoning against rubric)
 
-**Call 2 - Enter grade + write comment (combined):**
+**Call 2 - Post the COMMENT FIRST (comment before grade):**
+- Pure element/API, no coordinate clicks: `tinymce.editors[0].setContent()` + fire `input`/`change`
+  events, then `document.getElementById('comment_submit_button').click()`. See the verified method
+  above - the "0 words" counter staying at 0 after posting is a stale display, not a failure signal.
+
+**Call 3 - Verify posted, THEN set the grade:**
 ```javascript
-// Set grade
-var input = document.querySelector('input[type="text"]');
-var nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-nativeInputValueSetter.call(input, '5');  // replace with actual score
-input.dispatchEvent(new Event('input', { bubbles: true }));
-input.dispatchEvent(new Event('change', { bubbles: true }));
-input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
-input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', keyCode: 13, bubbles: true }));
-input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, bubbles: true }));
-// Write comment
-var rceIframe = document.querySelector('iframe[id$="_ifr"]');
-var rceDoc = rceIframe.contentDocument;
-rceDoc.querySelector('body').innerHTML = 'Excellent analysis!';  // replace with actual comment
-rceDoc.querySelector('body').dispatchEvent(new Event('input', { bubbles: true }));
-var buttons = document.querySelectorAll('button');
-for (var i = 0; i < buttons.length; i++) {
-  if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
-}
-'Grade + comment done';
+var ed = window.tinymce.editors[0].getContent().replace(/<[^>]*>/g,'').trim();
+var del = Array.from(document.querySelectorAll('button,a'))
+  .filter(b => /Delete comment/i.test(b.getAttribute('aria-label')||b.textContent||'')).length;
+if (ed === '' && del > 0) {
+  // comment posted -> now set grade (auto-saves)
+  var input = document.querySelector('input[id^="TextInput"]'); // "Grade out of N" box (see Corrections item 1)
+  var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  setter.call(input, '5');  // replace with actual score
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+  input.blur();
+  JSON.stringify({ posted: true, grade: input.value });
+} else { JSON.stringify({ posted: false, editorText: ed }); }  // re-try comment if not posted
 ```
 
-**Wait 5 seconds**
+**Then update tracker (only if the name exists on the tracker) and navigate to next student.**
 
-**Call 3 - Verify + resubmit if still draft:**
-```javascript
-var match = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
-var text = match ? match[0] : '';
-if (text.includes('words') && !text.includes('Dinesh Yadav')) {
-  var buttons = document.querySelectorAll('button');
-  for (var i = 0; i < buttons.length; i++) {
-    if (buttons[i].textContent.trim() === 'Submit') { buttons[i].click(); break; }
-  }
-  'Resubmitted';
-} else { 'Posted: ' + text.substring(0, 100); }
-```
-
-**Wait 5 seconds, then update tracker and navigate to next student.**
-
-Total tool calls per student: ~5 (fetch, grade+comment, verify, tracker update, next)
+Total tool calls per student: ~6 (fetch, click+type comment, submit, verify+grade, tracker, next)
 
 ### Complete Per-Student Workflow (Discussion)
 
@@ -1055,14 +1168,12 @@ Total tool calls per student: ~5 (fetch, grade+comment, verify, tracker update, 
 1. Read iframe text: iframeDoc.body.innerText (two calls if >6000 chars)
 2. Identify initial post (first block) and peer responses (subsequent blocks)
 3. Grade against rubric
-4. Enter total score via nativeInputValueSetter on TextInput___4
-5. Press Enter to save grade
-6. Post short feedback comment via RCE iframe, click Submit
-7. Wait 30 seconds
-8. Click next: document.querySelectorAll('button')[4].click()
-9. Wait 30 seconds for page load
-10. Take screenshot to confirm correct student loaded
-11. Repeat
+4. Post the COMMENT FIRST: click the comment iframe, type the phrase, click comment_submit_button
+5. Verify posted (editor cleared, one new "Delete comment", no "Draft")
+6. THEN set the total score via nativeInputValueSetter on the "Grade out of N" input (auto-saves)
+7. Update tracker only if the name is on it (skip students not on the tracker - other TAs' work)
+8. Navigate: document.getElementById('next-student-button').click() (or prev-student-button)
+9. Wait for the iframe to load, confirm the correct student, repeat
 ```
 
 ---
@@ -1094,7 +1205,7 @@ JSON.stringify({
   embeds: f && f.contentDocument ? f.contentDocument.querySelectorAll('embed,object,iframe,canvas,pre,code,img').length : 0
 });
 ```
-Pair this with a screenshot the first time. Once you know how the type renders, add a verified
+**Never use screenshots** - read DOM text only. Once you know how the type renders, add a verified
 READ method for it here.
 
 ### READ method - Webpage / discussion-board text (VERIFIED)
@@ -1110,46 +1221,50 @@ d.body.innerText;   // original post + all peer replies; read .substring(8000) f
 - Identify replies by extra header blocks / later timestamps, NOT by name (same name repeats).
 - If `contentDocument` is cross-origin (rare), grab `iframe.src` and `browser_navigate` to it (Approach B above), read, then navigate back to SpeedGrader WITH `&student_id=` to keep position.
 
-### Step 1 - Get the student name (for the tracker)
+### Step 1 - Get the student name
 Name comes from the SpeedGrader header, not the submission body:
 ```javascript
-(document.querySelector('[data-testid="student_select_menu"]')||{}).innerText || document.title;
+document.querySelector('[data-testid="student-select-trigger"]').textContent.trim();
+// Returns e.g. "ARAhsan Ijaz Rao"
 ```
 
-### Step 2 - Grade + comment + submit in ONE call (verified selectors)
-- Grade input = first `input[type="text"]` (its id like `TextInput___0` is DYNAMIC - always use querySelector).
-- Comment editor = TinyMCE iframe `iframe[id$="_ifr"]`; set `body.innerHTML` (use `<br>` for line breaks).
-- Submit button = stable id `comment_submit_button` (text "Submit Comment") - click by id; if that id
-  is ever absent, fall back to scanning buttons for text "Submit".
+### Step 2 - POST COMMENT FIRST (CRITICAL: comment before grade)
+- Grade input id is DYNAMIC (e.g. `TextInput___4`) - use `querySelector('input[id^="TextInput"]')`.
+  Do NOT use `input[type="text"]`: multi-attempt students render an attempt-picker first (Corrections item 1).
+- Comment editor = **`window.tinymce.editors[0]`** - NOT `iframe[id$="_ifr"]` (that matches the wrong editor, verified Jun 29 2026).
+- Submit button = stable id `comment_submit_button`.
 
 ```javascript
-// --- grade (replace SCORE) ---
-var input = document.querySelector('input[type="text"]');
-var setV = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
-setV.call(input, 'SCORE');
-input.dispatchEvent(new Event('input',{bubbles:true}));
-input.dispatchEvent(new Event('change',{bubbles:true}));
-input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));
-// --- comment (replace COMMENT html) ---
-var rce = document.querySelector('iframe[id$="_ifr"]').contentDocument;
-rce.querySelector('body').innerHTML = 'COMMENT';
-rce.querySelector('body').dispatchEvent(new Event('input',{bubbles:true}));
-// --- submit (stable id, fallback to text scan) ---
+// --- COMMENT FIRST (replace COMMENT with plain text, no HTML needed) ---
+var ed = window.tinymce.editors[0];
+ed.focus();
+ed.setContent('COMMENT');
+ed.fire('input');
+ed.fire('change');
 var b = document.getElementById('comment_submit_button');
-if (!b) { var bs=document.querySelectorAll('button'); for (var i=0;i<bs.length;i++){ if(bs[i].textContent.trim()==='Submit'){b=bs[i];break;} } }
 b.scrollIntoView({block:'center'}); b.focus(); b.click();
 'done';
 ```
 
 ### Step 3 - Verify posted, resubmit once if still draft
-The first Submit click sometimes only confirms focus. Verify, and click again if still a draft.
-(Replace the grader-name check with whatever name CLAUDE.md / the session uses.)
 ```javascript
-var m = document.body.innerText.match(/Assignment Comments[\s\S]{0,300}/);
+var m = document.body.innerText.match(/Assignment Comments[\s\S]{0,400}/);
 var t = m ? m[0] : '';
-if (t.includes('words') && !t.includes('GRADER_NAME')) {
-  (document.getElementById('comment_submit_button')||{click:function(){}}).click(); 'resubmitted';
-} else { 'Posted'; }
+t.includes('Dinesh Yadav') ? 'Posted' : 'Not posted - retry';
+```
+If not posted: `document.getElementById('comment_submit_button').click();`
+
+### Step 3b - SET GRADE (only after comment confirmed posted)
+> Use `input[id^="TextInput"]`, NOT the first text input - see Corrections item 1 above.
+```javascript
+var input = document.querySelector('input[id^="TextInput"]');
+var setV = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+setV.call(input, 'SCORE');
+input.dispatchEvent(new Event('input',{bubbles:true}));
+input.dispatchEvent(new Event('change',{bubbles:true}));
+input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));
+input.blur();
+input.value; // verify
 ```
 
 ### Step 4 - Next / previous student
@@ -1165,13 +1280,14 @@ If a "comment not posted / save as draft" modal appears, click **Cancel**, finis
 ### Per-student loop
 ```
 1. Read submission (verified method above; inspect first if it is a new/unfamiliar type)
-2. Get student name (Step 1)
+2. Get student name (Step 1) - for reference only
 3. Grade against CLAUDE.md rubric (pure reasoning, no tool call)
-4. Grade + comment + submit (Step 2)
-5. Verify posted, resubmit if draft (Step 3)
-6. Update GRADING_TRACKER.md
-7. Next student (Step 4); repeat
+4. POST COMMENT FIRST (Step 2)
+5. Verify posted, resubmit if not (Step 3)
+6. SET GRADE after comment confirmed (Step 3b)
+7. Next/previous student (Step 4); repeat
 ```
+Note: GRADING_TRACKER.md is only a roster reference if you get lost - no need to update it per student.
 
 ---
 
