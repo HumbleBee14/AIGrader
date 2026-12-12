@@ -1,0 +1,53 @@
+- [x] Venkatesan, Sriraman
+- [x] Vito, Gianni Sergio
+- [x] Vo, Phillip Lam
+- [x] Wahba, Mark
+- [x] Wainwright, Nathaniel James
+- [x] Walker, Nicholas I
+- [x] Wallace, Ashley Yakira
+- [x] Wallis, Charles Taylor
+- [x] Walnoha, Grant Hall
+- [x] Wamanacharya, Aniket Dilip
+- [x] Wang, Henry
+- [x] Wang, Jenn-An
+- [x] Wang, Jiawei
+- [x] Wang, Qiao Xuan
+- [x] Wang, Yanru
+- [x] Wang, Zheng
+- [x] Waqar, Asher Nayar
+- [x] Ward, James Mark
+- [x] Ward, John Michael
+- [x] Webster, Donald Dietze
+- [x] Whitten, Jacob Ryan
+- [x] Whitworth, Ryan
+- [x] Wideska, Phillip James
+- [x] Williams, Christian Gavin
+- [x] Williams, Robert Lee III
+- [x] Williford, Kaleb James
+- [x] Wirth, James
+- [x] Witmer, John Wesley II
+- [x] Wong, Jaden
+- [x] Wu, Siwen
+- [x] Xiao, Claire Bei
+- [x] Xiao, Dora Ling
+- [x] Xiao, Joseph
+- [x] Xie, Ying
+- [x] Xue, Mo
+- [x] Yamato, Nao
+- [x] Yang, Zhen
+- [x] Yao, Junjian
+- [x] Yar Valenzuela, Janel Paulina
+- [x] Yashvardhan, Utkarsh
+- [x] Yatham, Rahul Reddy
+- [x] Yavari, Ryan Bahram
+- [x] Ye, Yuanchao
+- [x] Yelgireddy, Geethika
+- [x] Yeturu, Satwika Venkata Sai
+- [x] Yin, Sheng
+- [x] Young, Richard Jr.
+- [x] Youssef, Ahmed Mohamed Faheem Elsayed
+- [x] Yu, Ping
+- [x] Yu, Siyue
+- [x] Yuan, Eagle
+- [x] Zaccaglin, Matthew
+- [x] Zaman, Arshad

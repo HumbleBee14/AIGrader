@@ -1,5 +1,37 @@
 # Canvas Automation Pipeline - Roopik MCP Browser Tools
 
+## Current Case-Study Workflow (takes precedence over legacy examples below)
+
+Read the current `AGENTS.md` and the user's assignment prompt before grading. Verify the live course and assignment IDs; never reuse IDs or rubrics from a previous exercise. The sections below include historical tools and conflicting save patterns. This section is authoritative for case-study discussions.
+
+### Score internally, comment briefly
+- Read the whole initial post and all peer replies. Use the assignment-specific rubric in `AGENTS.md` for points.
+- For current case studies, genuine, individual peer engagement earns credit even when short or basic. Do not deduct solely for fewer than five sentences. Deduct only for missing replies or absent meaningful effort; reserve partial credit for limited engagement, not brevity.
+- **Never paste the student name, component breakdown, total, or rubric report into Canvas comments.** A report format in a rubric is not a Canvas comment template unless the user expressly requests it.
+- Full-credit comment: only short praise, such as `Good job!`, `Good work!`, or `Excellent analysis!`. Vary naturally based on the work.
+- With deductions: one `[-X] short factual reason` per deduction, then a blank line and short praise. The reasons should identify what is missing or wrong. Their amounts must match the points lost.
+
+Example, full credit:
+```
+Excellent analysis!
+```
+Example, one missing peer response (when each reply is worth 1 point):
+```
+[-1] Missing a second peer response.
+
+Good work!
+```
+
+### Verify identity, submit comment, then save score
+1. Verify the displayed student name, URL student ID, and submission author agree before writing. The iframe can retain the previous student's post even after the header changes. Never score stale content. If needed, open the observed submission URL directly and confirm its student ID and author before returning to the matching grading panel.
+2. Record the existing posted-comment count. Fill the editor through the supported browser interface, submit, and verify the exact new comment and increased count. Do not treat the grader's name or an old comment as proof. If confirmation lags, inspect again before submitting a duplicate.
+3. Only after the comment is confirmed, enter the total in the labeled grade field, trigger its save, and verify its value. Field IDs can change, and an attempt-picker can be the first text input.
+4. Advance only after saving. When the user requests two opposing tabs, alternate sequentially: left uses Next, right uses Previous. Track IDs and stop at the center or assigned roster limit. Do not grade in parallel or overlap.
+5. Use DOM text for reading. Follow the current browser tool documentation for interactions instead of obsolete page-script mutation or synthetic-click examples below. Wait for verified identity/content, not a fixed timer, unless the user requests a gap.
+6. Keep the tracker unchanged unless requested. For an explicit Canvas "No submission" record, leave ungraded and log it in `grading_reports/EXAM_ISSUES.md`. Investigate a blank/loading preview before calling it missing.
+
+---
+
 ## PDF Direct Reading Capability
 
 The Read tool can now read student PDF submissions directly with the `pages` parameter:
@@ -1012,19 +1044,9 @@ and the Graded count increments.
 
 ### Assignment Comments for Discussion Grading
 
-For discussion assignments, post **short positive feedback** (not a deduction list).
-Use 2-4 words matching the quality of the submission.
+Use the **Current Case-Study Workflow** at the top of this file. Post only short praise for full credit. If points are deducted, put `[-X] short reason` lines first, then a blank line and brief praise. Never post component scores, student names, totals, or the internal rubric breakdown.
 
-If there are deductions, add them BEFORE the feedback in format `[-X] reason`:
-```
-[-0.5] Missed peer response 2
-Good job!
-```
-
-**CRITICAL ORDER: post the COMMENT FIRST, then set the grade.** Setting the grade triggers a
-page re-render that de-settles the tab and breaks the comment editor if the comment is not
-already submitted. Grade saves automatically; the comment is the part that needs an explicit
-Submit. (Comment -> Submit -> verify -> grade.)
+**Required order:** Comment -> Submit -> verify exact new published comment -> enter score -> verify saved score. Legacy snippets below are historical examples, not overrides of this order or the current browser tool's supported interaction rules.
 
 **Comment-posting on the current Canvas (TinyMCE + React) - VERIFIED working method (Jul 4 2026):**
 
@@ -1185,8 +1207,7 @@ Use this section for grading any assignment in SpeedGrader where the score is a 
 navigation mechanics below are the same regardless of submission type; only the READ step
 depends on how the submission is rendered.
 
-The actual rubric, points, and feedback wording live in **CLAUDE.md** (re-read it each assignment,
-since it is swapped per case study). This document only covers HOW to drive Canvas, not WHAT to score.
+The current rubric and points live in **AGENTS.md** and the user's current assignment prompt. Re-read them each assignment. For Canvas comments and save order, follow the Current Case-Study Workflow at the top of this file; do not post an internal scoring report.
 
 > NOTE: Submissions come in different shapes (webpage/discussion text rendered in the iframe,
 > PDF previews, code-based, etc.). Only the **webpage/discussion text** shape has been
@@ -1293,114 +1314,66 @@ Note: GRADING_TRACKER.md is only a roster reference if you get lost - no need to
 
 ## OFFLINE PDF-REPORT GRADING (not Canvas SpeedGrader)
 
-Use this section when the submission type is a **downloaded PDF report** graded locally (not live
-in the browser). This is a different submission type from the Canvas/discussion flows above:
-there is no iframe, no grade input, no Submit button. The agent reads extracted markdown, scores
-against CLAUDE.md, and writes a plain-text feedback file next to each submission.
+Use this workflow for downloaded PDF reports. This section supersedes older offline examples. Current `AGENTS.md`, the assignment instructions, FAQ, and rubric determine scoring. Browser discussion/exam examples elsewhere in this file do not define PDF-report feedback.
 
-This is the flow used for assignments like the **Data Profile Assignment** (Homework Project #1).
-As with Canvas grading, the rubric/points/feedback wording live in **CLAUDE.md** (re-read it per
-assignment); this document only covers HOW to run the offline flow.
-
-### Folder layout (convention for any PDF-report assignment)
+### Folder layout
 ```
-submissions/
-  original/                  <- the original .pdf (and any .ipynb) submissions
-    <base>.pdf
-    <base>.txt               <- YOUR grading feedback goes here (same base name, .txt)
-  processed/                 <- machine-extracted, READ-ONLY for grading
-    <base>/
-      <base>.md              <- text + tables (read this to grade)
-      <base>_tables.md       <- table fallback if a table looks broken
-      images/                <- embedded figures (e.g. Sankey diagram) - open to verify charts
-Rubric/
-  *.pdf                      <- instructions / FAQ / grading rubric
-  processed/<name>/...       <- same extraction, for building CLAUDE.md
+submissions/original/<base>.pdf          # original report
+submissions/original/<base>.txt          # grading feedback, same basename
+submissions/processed/<base>/
+  <base>.md                             # extracted report
+  <base>_tables.md                       # table fallback
+  images/                               # extracted figures
 ```
 
-### Step 1 - Extract PDFs to gradeable markdown (once per assignment)
+### Prepare once
+1. Read the current `AGENTS.md` completely. Confirm it matches the current instructions, FAQ, and scoring rubric. Historical reference solutions and feedback do not add requirements.
+2. Inventory the submitted PDFs and optional supporting files. Match exact basenames and student IDs, accounting for optional LATE filename tokens. Do not mix students or submission attempts.
+3. Extract PDFs once using `python3 scripts/pdf_extractor.py --batch submissions/original/`. Check that every assigned PDF has usable output. Do not assume extraction was already done.
+4. If parallel grading is requested, create non-overlapping batches of student PDFs before starting workers. Each worker reads AGENTS.md and owns only its assigned feedback files. Prepare extraction before workers begin; workers do not edit shared guides or the tracker.
+
+### Grade each report
+1. Read the complete extracted markdown. Use `_tables.md` when columns or tables appear broken.
+2. Visually inspect every rubric-relevant graph, checking axes, legends, values, and required components. Extracted embedded images may omit vector graphs; render original PDF pages when needed.
+3. Verify unclear text, missing tables, or corrupted numbers against the original PDF. Use a supported PDF reader or PyMuPDF/pdftoppm rendering plus image inspection. Never guess numbers or penalize extraction failures.
+4. Missing markdown text does not prove a screenshot. Verify the original PDF text layer and rendered content before a screenshot deduction. Graph images are allowed when the assignment permits them.
+5. Score against the exact rubric substeps. Allow documented alternative methods and minor rounding/random-sampling differences. Credit equivalent reasoning and avoid duplicate penalties for the same conceptual gap. Do not impose historical penalties absent from the current requirements.
+6. Check arithmetic internally. For current AI/ML Part 1, content totals 92, award all 8 presentation points per instructor direction, and subtract applicable verified general penalties to produce a final /100 score. Do not apply an additional presentation deduction. Other assignments must use their own current point rules.
+7. A LATE filename alone does not establish the late penalty or account for extensions. Flag missing PDFs and unresolved rubric/calculation ambiguities for coordinator review before finalizing affected scores.
+
+### Write one concise feedback file
+Write `submissions/original/<base>.txt`, beside the matching PDF. Do not write grading feedback into `processed/` or overwrite another student's file.
+
+For this workflow the feedback file contains ONLY:
+- `Score: NN/MAX`
+- A blank line and one `[-X] Step N.M: short factual reason` per deduction, using the exact rubric substep when applicable.
+- A blank line and brief natural praise.
+
+Example:
 ```
-python3 scripts/pdf_extractor.py --batch submissions/original/
-```
-Outputs to `submissions/processed/<base>/` (md + tables + images). Requires the python libs
-`pymupdf pymupdf4llm pdfplumber`. To read a rubric/submission PDF directly as rendered pages
-(to catch layout the markdown loses), the Read tool needs the **poppler** CLI (`brew install
-poppler`); or render manually: `pdftoppm -png -r 150 file.pdf /tmp/out` then read the PNGs.
+Score: 97/100
 
-### Step 2 - Grade one student (pure reasoning, no tool call to grade)
-1. Read `submissions/processed/<base>/<base>.md` in full (use `_tables.md` if a table is broken).
-2. Open `images/` PNGs to verify any chart the rubric checks (e.g. the Sankey dataflow balance).
-3. Score the content against the CLAUDE.md rubric.
+[-1] Step 2.1: Missing an explanation of the encoding's limitations.
+[-2] Step 6.5: Missing an explanation of how bias could be quantified.
 
-### Step 3 - Write the grading feedback file (THE key output)
-Write **one `.txt` per student** into the **common submission root** `submissions/original/`,
-named with the **exact same base filename as the PDF** but `.txt`:
-```
-submissions/original/longxinyi_1687316_74455047_xlong45_Assignment_1.pdf   <- submission
-submissions/original/longxinyi_1687316_74455047_xlong45_Assignment_1.txt   <- feedback (you write)
-```
-Do NOT put feedback inside `processed/` - that folder is read-only extracted text. The `.txt`
-lives beside the PDF, matched by name, so the instructor can pair them trivially.
-
-### Feedback file format (score on top, deductions, two-word feedback)
-The `.txt` has exactly three parts in this order:
-1. **Total score on top:** `NN/MAX` (the agent's score; for Data Profile it is out of 90).
-2. Blank line, then **deduction lines** `[-X] short reason` (one per rubric violation, omit
-   full-credit items). Skip this part entirely if there are no deductions.
-3. Blank line, then a **TWO-WORD feedback** (e.g. "Excellent work!", "Good job!"). Not a sentence,
-   not reflective - just two words matching the result.
-
-No per-step narrative, no "Notes" section, no long closing sentence. Exact deduction wording and
-the two-word feedback bands live in the assignment's CLAUDE.md.
-
-**Sample feedback file (several deductions):**
-```
-71/90
-
-[-6] Fewer than 5 categories identified (only 2).
-[-5] No accuracy percentages given for categories.
-[-3] Most accurate category does not match the stats table.
-[-5] Missing privacy discussion in the reflection.
-
-Good job!
+Good work!
 ```
 
-**Sample feedback file (no deductions):**
+Full credit:
 ```
-90/90
+Score: 100/100
 
 Excellent work!
 ```
 
-> Whether the score itself is entered (and where - Canvas, a tracker, or in the .txt) is defined
-> by the assignment's CLAUDE.md, not this doc. For assignments where the instructor adds part of
-> the score separately (e.g. formatting points), grade only the agent's portion and say so in CLAUDE.md.
+No student-name heading, individual step scores, detailed internal report, evidence quotes, notes section, or separate Canvas-comment section. Keep scoring calculations internal. Describe what is missing or wrong rather than giving generic instructions to improve. Brief praise can vary naturally. Follow AGENTS.md if a future assignment explicitly changes this format.
 
-### Per-student loop (offline PDF)
-```
-1. Read processed/<base>/<base>.md  (+ _tables.md and images/ for charts).
-   Fall back to the original PDF only if the extraction is unreadable.
-2. Grade against the CLAUDE.md rubric (pure reasoning). Grade leniently:
-   deduct ONLY for missing or wrong answers. Validate any chart image (e.g. Sankey
-   flows must balance left=middle=right) - students sometimes fake the numbers.
-3. Write submissions/original/<base>.txt  (deduction lines + one closer)
-4. Update GRADING_TRACKER.md  (see below)
-5. If a repeated student mistake shows up, log it in CLAUDE.md "Common Mistakes"
-6. Next student; repeat
-```
-
-### Updating GRADING_TRACKER.md
-`GRADING_TRACKER.md` is the live progress file at the repo root - a simple checklist of the
-roster, one student per line. After grading a student, flip their line from unchecked to checked
-and append the score:
-```
-- [ ] Last, First            <- not yet graded
-- [x] Last, First - NN/90    <- graded (NN = score out of 90)
-```
-Keep the tracker as JUST the checklist - no instructions or rubric notes inside it (those live
-here and in CLAUDE.md). Match the tracker name to the submission; if a roster name has no matching
-submission PDF, mark it `(no PDF)` rather than checking it. The tracker is the source of truth for
-what is done, so update it immediately after each student's `.txt` is written.
+### Verify and finish
+- Confirm each feedback file matches its source PDF and assigned student.
+- Confirm deduction amounts sum to `MAX - score` and each deduction is supported by the rubric and submission.
+- Reconcile completed, missing, and flagged submissions; check for overlap or omitted students across parallel batches. Review ambiguous cases and consistency across similar answers before declaring completion.
+- Keep `GRADING_TRACKER.md` unchanged unless the user explicitly asks for updates. Keep unresolved coordinator flags separate from student feedback files.
+- This is offline grading. The instructor reviews the feedback files and enters Canvas scores unless Canvas posting is separately requested.
 
 ---
 

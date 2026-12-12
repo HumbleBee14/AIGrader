@@ -183,3 +183,7 @@ cython_debug/
 # Roopik IDE metadata
 .roopik/
 GRADING_TRACKER.md
+.gstack/
+/grading_reports
+GRADING_TRACKER.md
+/Rubric
